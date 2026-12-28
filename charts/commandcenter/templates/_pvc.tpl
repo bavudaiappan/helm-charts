@@ -179,9 +179,9 @@ storageClass:
           subPath: certificates
         {{- end }}
         {{- if eq (include "cv.useInitContainer" .) "true" }}
-        - name: cv-storage-certsandlogs
+        - name: cv-storage-secretssvolume
           mountPath: /opt/{{include "cv.utils.getOemPath" .}}/k8ssecrets
-          subPath: k8ssecrets
+          readOnly: true
         {{- end }}
 {{- end }}
 
@@ -197,8 +197,51 @@ storageClass:
                 fieldPath: metadata.annotations
       {{- if eq (include "cv.useInitContainer" .) "true" }}
       - name: cv-storage-secretssvolume
+        {{- $local := and (not (or .Values.existingSecret (.Values.global).existingSecret)) (.Values.secret | default dict) }}
+        {{- if and $local (or $local.user $local.password $local.authcode) }}
+        projected:
+          defaultMode: 0400
+          sources:
+          - secret:
+              name: {{ include "cv.credentialsSecretName" . | quote }}
+              optional: true
+              items:
+              {{- range $key := list "CV_COMMCELL_USER" "CV_COMMCELL_PWD" "CV_CSAUTH_CODE" }}
+              - key: {{ $key }}
+                path: {{ $key }}
+              {{- end }}
+              {{- if eq .Chart.Name "commandcenter" }}
+              {{- range $key := list "CCCertificate" "CCCertificatePassword" }}
+              - key: {{ $key }}
+                path: {{ $key }}
+              {{- end }}
+              {{- end }}
+          - secret:
+              name: {{ include "cv.localCredentialsSecretName" . | quote }}
+              items:
+              {{- range $key, $field := dict "CV_COMMCELL_USER" "user" "CV_COMMCELL_PWD" "password" "CV_CSAUTH_CODE" "authcode" }}
+              {{- if get $local $field }}
+              - key: {{ $key }}
+                path: {{ $key }}
+              {{- end }}
+              {{- end }}
+        {{- else }}
         secret:
-          secretName: {{ include "cv.metadataname2" (list . "cvcreds") }} 
+          secretName: {{ include "cv.credentialsSecretName" . | quote }}
+          defaultMode: 0400
+          optional: true
+          items:
+          {{- range $key := list "CV_COMMCELL_USER" "CV_COMMCELL_PWD" "CV_CSAUTH_CODE" }}
+          - key: {{ $key }}
+            path: {{ $key }}
+          {{- end }}
+          {{- if eq .Chart.Name "commandcenter" }}
+          {{- range $key := list "CCCertificate" "CCCertificatePassword" }}
+          - key: {{ $key }}
+            path: {{ $key }}
+          {{- end }}
+          {{- end }}
+        {{- end }}
       {{- end }}
 {{- end }}
 

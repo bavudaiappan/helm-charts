@@ -11,7 +11,8 @@
 # existingSecret:       # Optional. Name of a pre-existing Kubernetes secret to use instead of creating one.
                         # When set, secret.* values above are ignored and no secret is created by the chart.
                         # Secret must contain these keys: CV_COMMCELL_USER, CV_COMMCELL_PWD, CV_CSAUTH_CODE,
-                        # CCCertificate, CCCertificatePassword (only include keys relevant to your install).
+                        # CV_SA_PWD, CCCertificate, CCCertificatePassword (only include keys relevant to your install).
+                        # Set existingSecret on each component, or global.existingSecret for all charts.
 
 # csi:                  # Optional. Mounts a Secrets Store CSI volume in cvpatcher to enable automatic
                         # secret sync from a vault. Requires the CSI driver installed in the cluster.

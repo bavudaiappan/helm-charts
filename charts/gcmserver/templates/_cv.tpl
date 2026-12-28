@@ -175,6 +175,39 @@ Values in defaults.yaml gets the last priority
 {{- $initContainer | toString }}
 {{- end }}
 
+{{- define "cv.credentialsSecretName" -}}
+{{- or .Values.existingSecret (.Values.global).existingSecret (include "cv.metadataname2" (list . "cvcreds")) -}}
+{{- end }}
+
+{{- define "cv.localCredentialsSecretName" -}}
+{{- printf "%s-credentials" (include "cv.metadataname" .) -}}
+{{- end }}
+
+{{- define "cv.localCredentials" -}}
+{{- $secret := .Values.secret | default dict -}}
+{{- if and (ne .Values.create false) (not (or .Values.existingSecret (.Values.global).existingSecret)) (or $secret.sa_password $secret.user $secret.password $secret.authcode) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "cv.localCredentialsSecretName" . | quote }}
+  namespace: {{ include "cv.namespace" . }}
+type: Opaque
+data:
+  {{- with $secret.sa_password }}
+  CV_SA_PWD: {{ . | b64enc | quote }}
+  {{- end }}
+  {{- with $secret.user }}
+  CV_COMMCELL_USER: {{ . | b64enc | quote }}
+  {{- end }}
+  {{- with $secret.password }}
+  CV_COMMCELL_PWD: {{ . | b64enc | quote }}
+  {{- end }}
+  {{- with $secret.authcode }}
+  CV_CSAUTH_CODE: {{ . | b64enc | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}
+
 {{/*
 cv.commonenv creates environment variables that are common to all deployments
 */}}
@@ -194,10 +227,6 @@ cv.commonenv creates environment variables that are common to all deployments
               fieldPath: status.podIP
         - name: CV_IS_STATEFULSET  
           value: 'true'
-        {{- if ((.Values).secret).sa_password }}
-        - name: CV_SA_PWD
-          value: {{ tpl .Values.secret.sa_password . }}
-        {{- end }}
         {{- if .Values.csClientName }}
         - name: CV_CSCLIENTNAME
           value: {{ .Values.csClientName }}
@@ -215,16 +244,22 @@ cv.commonenv creates environment variables that are common to all deployments
           {{- else }}
           value: {{ .Release.Name }}
           {{- end }}
-        {{- if ((.Values).secret).sa_password }}
-        - name: CV_SA_PWD
-          value: {{ tpl .Values.secret.sa_password . }}
-        {{- end }}
         - name: CV_CLIENT_HOSTNAME
           # hostname of the client should match the service name.
           value: {{ include "cv.hostname" . }}
         - name: CV_DNS_SUFFIX
           # dns suffix of the client
           value: {{ include "cv.namespace" . }}.{{ or (.Values.global).clusterDomain "svc.cluster.local" }}
+        {{- end }}
+        {{- if or (eq .Chart.Name "commserve") ((.Values.secret).sa_password) }}
+        - name: CV_SA_PWD
+          valueFrom:
+            secretKeyRef:
+              name: {{ if and ((.Values.secret).sa_password) (not (or .Values.existingSecret (.Values.global).existingSecret)) }}{{ include "cv.localCredentialsSecretName" . | quote }}{{ else }}{{ include "cv.credentialsSecretName" . | quote }}{{ end }}
+              key: CV_SA_PWD
+              {{- if not (and ((.Values.secret).sa_password) (not (or .Values.existingSecret (.Values.global).existingSecret))) }}
+              optional: true
+              {{- end }}
         {{- end }}
         - name: OEM_ID
           value: {{ include "cv.utils.getOemId" . }}
@@ -237,17 +272,27 @@ cv.commonenv creates environment variables that are common to all deployments
           value: {{ .Values.csClientName }}
         {{- end }}
       {{- if eq (include "cv.useInitContainer" .) "false" }}
-        {{- if ((.Values).secret).user }}
-        - name: CV_COMMCELL_USER
-          value: {{ .Values.secret.user }}
+        {{- $root := . }}
+        {{- $local := and (not (or .Values.existingSecret (.Values.global).existingSecret)) (.Values.secret | default dict) }}
+        {{- range $key, $field := dict "CV_COMMCELL_USER" "user" "CV_COMMCELL_PWD" "password" "CV_CSAUTH_CODE" "authcode" }}
+        - name: {{ $key }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ if and $local (get $local $field) }}{{ include "cv.localCredentialsSecretName" $root | quote }}{{ else }}{{ include "cv.credentialsSecretName" $root | quote }}{{ end }}
+              key: {{ $key }}
+              {{- if not (and $local (get $local $field)) }}
+              optional: true
+              {{- end }}
         {{- end }}
-        {{- if ((.Values).secret).password }}
-        - name: CV_COMMCELL_PWD
-          value: {{ .Values.secret.password }}
+        {{- if eq .Chart.Name "commandcenter" }}
+        {{- range $key := list "CCCertificate" "CCCertificatePassword" }}
+        - name: {{ $key }}
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "cv.credentialsSecretName" $root | quote }}
+              key: {{ $key }}
+              optional: true
         {{- end }}
-        {{- if ((.Values).secret).authcode }}
-        - name: CV_CSAUTH_CODE
-          value: {{ .Values.secret.authcode }}
         {{- end }}
       {{- end }}
         {{- if .Values.pause }}
@@ -300,22 +345,3 @@ cv.commondeploymentpecs creates pod specifications that are common to all deploy
       app.kubernetes.io/name: {{ $objectname }}
   revisionHistoryLimit: 0
 {{- end -}}
-
-
-{{- define "cv.initContainer" }}
-{{- $objectname := include "cv.metadataname" . }}
-{{- if eq (include "cv.useInitContainer" .) "true" }}
-      initContainers: 
-      - name: {{ $objectname }}-init
-        image: {{ include "cv.image" . }}
-        command: ["/bin/sh", "-c"]
-        args:
-          - cp /tmp/secretcontents/* /opt/{{include "cv.utils.getOemPath" .}}/k8ssecrets
-        volumeMounts:
-        - name: cv-storage-certsandlogs
-          mountPath: /opt/{{include "cv.utils.getOemPath" .}}/k8ssecrets
-          subPath: k8ssecrets
-        - name: cv-storage-secretssvolume
-          mountPath: /tmp/secretcontents
-{{- end }}            
-{{- end }}
